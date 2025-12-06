@@ -1,0 +1,29 @@
+#!/bin/bash
+
+# Получаем данные от nvidia-smi
+readarray -t smi_output < <(nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,power.draw,utilization.memory,memory.used,memory.total --format=csv,noheader)
+
+if [ ${#smi_output[@]} -eq 0 ]; then
+  echo "{\"text\":\"GPU N/A\"}"
+  exit 0
+fi
+
+IFS=',' read -r _ name temp gpu_util power _ mem_used mem_total <<< "${smi_output[0]}"
+
+# Убираем лишние пробелы
+temp="${temp// /}"
+gpu_util="${gpu_util// /}"
+power="${power// /}"
+mem_used="${mem_used// /}"
+mem_total="${mem_total// /}"
+
+# Формируем tooltip
+tooltip="GPU Monitor\n"
+tooltip+="Имя: $name\n"
+tooltip+="Температура: $temp°C\n"
+tooltip+="Потребление: $power\n"
+tooltip+="Загрузка GPU: $gpu_util\n"
+tooltip+="Использование памяти: $mem_used / $mem_total MiB"
+
+# Формируем вывод для Waybar
+echo "{\"text\":\"󰍛 $temp°C   $power\",\"tooltip\":\"$tooltip\"}"

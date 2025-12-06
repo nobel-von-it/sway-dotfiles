@@ -1,0 +1,53 @@
+#!/bin/bash
+
+# Получение общего количества потоков
+CPU_COUNT=$(nproc)
+
+# Получение загрузки по каждому CPU ядру
+read -r -a CPU_USAGE <<< $(mpstat -P ALL 1 1 | awk '/^[0-9]+/ { print 100 - $12 }')
+
+# Получение частот по каждому ядру
+readarray -t CPU_FREQS < <(lscpu -p=CPU,MHZ | grep -v '^#' | awk -F',' '{printf "%.0f\n", $2}')
+
+# Получение общего энергопотребления из RAPL (если доступно)
+TOTAL_WATTS=$(cat /sys/class/powercap/intel-rapl:0/energy_uj 2>/dev/null)
+if [[ -n "$TOTAL_WATTS" ]]; then
+    sleep 1
+    TOTAL_WATTS_NEXT=$(cat /sys/class/powercap/intel-rapl:0/energy_uj)
+    ENERGY_DIFF=$(($TOTAL_WATTS_NEXT - $TOTAL_WATTS))
+    WATTS=$(awk "BEGIN { printf \"%.2f\", $ENERGY_DIFF / 1000000 }")
+else
+    WATTS="N/A"
+fi
+
+# Рассчитываем среднюю загрузку и частоту
+TOTAL_LOAD=0
+TOTAL_FREQ=0
+TABLE="| ID | Load% | Freq(MHz) | Watts (est) |\n|----|-------|-----------|--------------|\n"
+
+for ((i=1; i<=$CPU_COUNT; i++)); do
+    LOAD=$(printf "%.1f" "${CPU_USAGE[$i]}")
+    FREQ=${CPU_FREQS[$((i-1))]}
+    # Приблизительная мощность на поток (грубо, если общее доступно)
+    if [[ "$WATTS" != "N/A" ]]; then
+        EST_WATT=$(awk "BEGIN { printf \"%.2f\", $WATTS * $LOAD / 100 / $CPU_COUNT }")
+    else
+        EST_WATT="N/A"
+    fi
+
+    TABLE+=$(printf "| %2d | %5s%% | %9s | %12s |\n" "$((i-1))" "$LOAD" "$FREQ" "$EST_WATT")
+    TOTAL_LOAD=$(awk "BEGIN { print $TOTAL_LOAD + $LOAD }")
+    TOTAL_FREQ=$(awk "BEGIN { print $TOTAL_FREQ + $FREQ }")
+done
+
+AVG_LOAD=$(awk "BEGIN { printf \"%.1f\", $TOTAL_LOAD / $CPU_COUNT }")
+AVG_FREQ=$(awk "BEGIN { printf \"%.0f\", $TOTAL_FREQ / $CPU_COUNT }")
+
+# Вывод таблицы
+echo -e "Общая информация:\n"
+printf "Нагрузка: %s%%\n" "$AVG_LOAD"
+printf "Средняя частота: %s MHz\n" "$AVG_FREQ"
+printf "Общее потребление: %s W\n\n" "$WATTS"
+
+echo -e "$TABLE"
+
